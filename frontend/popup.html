@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <title>Instagram Media Clipboard</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main class="card">
+    <header class="header">
+      <div class="logo" aria-hidden="true">
+        <span class="play"></span>
+      </div>
+      <div>
+        <h1>Media Clipboard</h1>
+        <p>Кнопка сверху у фото и видео</p>
+      </div>
+    </header>
+
+    <section class="status-panel">
+      <div class="status-row">
+        <span id="helperDot" class="dot dot-warn"></span>
+        <span id="helperStatus">Проверяю helper...</span>
+      </div>
+      <div id="healthDetails" class="health-details">—</div>
+    </section>
+
+    <div class="hint">
+      На страницах Instagram сверху у активного фото или видео появится полупрозрачная кнопка.
+      Нажмите её, чтобы скачать медиа и положить файл в буфер обмена.
+    </div>
+
+    <button id="copyVideoBtn" class="primary-btn">
+      <span>Скопировать текущее медиа</span>
+      <small>запасная кнопка, основная — сверху у блока</small>
+    </button>
+
+    <div class="hint compact">
+      После успешного копирования откройте мессенджер и нажмите <b>Ctrl + V</b>.
+    </div>
+
+    <details class="settings">
+      <summary>Настройки подключения</summary>
+
+      <label>
+        URL helper'а
+        <input id="helperUrlInput" type="text" autocomplete="off" />
+      </label>
+
+      <label>
+        Токен
+        <input id="tokenInput" type="password" autocomplete="off" />
+      </label>
+
+      <div class="settings-actions">
+        <button id="saveSettingsBtn" class="secondary-btn">Сохранить</button>
+        <button id="checkHelperBtn" class="ghost-btn">Проверить</button>
+      </div>
+    </details>
+
+    <div id="status" class="message">Откройте страницу Instagram с фото или видео.</div>
+  </main>
+
+  <script src="popup.js"></script>
+</body>
+</html>

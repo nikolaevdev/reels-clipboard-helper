@@ -1,0 +1,41 @@
+name: Windows build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Build helper
+        shell: cmd
+        run: msbuild server_cpp\ReelsClipboardHelper.sln /m /p:Configuration=Release /p:Platform=x64
+
+      - name: Prepare release folder
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force -Path release\server | Out-Null
+          New-Item -ItemType Directory -Force -Path release\frontend | Out-Null
+          Copy-Item server_cpp\dist\ReelsClipboardHelper.exe release\server\ReelsClipboardHelper.exe -Force
+          Copy-Item server_cpp\dist\settings.ini release\server\settings.ini -Force
+          Copy-Item server_cpp\START.cmd release\server\START.cmd -Force
+          Copy-Item README.md release\README.md -Force
+          Copy-Item frontend\* release\frontend -Recurse -Force
+          Compress-Archive -Path release\* -DestinationPath ReelsClipboard_release.zip -Force
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ReelsClipboard_release
+          path: ReelsClipboard_release.zip

@@ -1,0 +1,56 @@
+# Visual Studio / C++ build outputs
+.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.pdb
+*.ipch
+*.ilk
+*.log
+*.tlog
+*.lastbuildstate
+*.obj
+*.res
+*.idb
+*.pch
+*.iobj
+*.ipdb
+
+# Build folders
+[Bb]in/
+[Oo]bj/
+server_cpp/obj/
+server_cpp/x64/
+server_cpp/Debug/
+server_cpp/Release/
+server_cpp/dist/*
+!server_cpp/dist/.gitkeep
+server_cpp/release/
+
+# Local runtime files
+settings.ini
+server_cpp/settings.ini
+server_cpp/dist/settings.ini
+*.tmp
+*.temp
+*.mp4
+*.jpg
+*.jpeg
+*.png
+*.webp
+
+# Windows / Explorer
+Thumbs.db
+Desktop.ini
+
+# Editors
+.vscode/
+.idea/
+*.swp
+*.swn
+
+# Archives generated manually
+*.zip
+*.7z
+*.rar
