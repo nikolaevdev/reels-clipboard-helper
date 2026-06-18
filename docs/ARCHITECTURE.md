@@ -6,7 +6,7 @@ Instagram page
 frontend/content.js
     ↓
 frontend/background.js
-    ↓ HTTP localhost
+    ↓ HTTP 127.0.0.1:37845 + X-Reels-Token
 server_cpp/ReelsClipboardHelper.exe
     ↓
 Temp media file
@@ -22,7 +22,7 @@ Messenger Ctrl + V
 
 ## server_cpp
 
-Нативное Windows-приложение слушает localhost, скачивает файл через WinINet, сохраняет его во временную папку и помещает путь к файлу в буфер обмена Windows как `CF_HDROP`.
+Нативное Windows-приложение слушает `127.0.0.1`, проверяет `X-Reels-Token`, скачивает файл через WinINet, сохраняет его во временную папку и помещает путь к файлу в буфер обмена Windows как `CF_HDROP`. Helper принимает только доверенные HTTPS-ссылки Instagram/CDN, проверяет Content-Type и не следует автоматическим redirect.
 
 ## Почему нужен helper
 

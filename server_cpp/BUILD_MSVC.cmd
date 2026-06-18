@@ -32,7 +32,7 @@ cl /nologo /std:c++17 /O2 /EHsc /utf-8 /DUNICODE /D_UNICODE /DWIN32_LEAN_AND_MEA
   /link /SUBSYSTEM:WINDOWS ws2_32.lib winhttp.lib wininet.lib shell32.lib user32.lib advapi32.lib shlwapi.lib comctl32.lib
 if errorlevel 1 goto fail
 
-copy /Y settings.example.ini dist\settings.ini >nul
+if not exist dist\settings.ini copy /Y settings.example.ini dist\settings.ini >nul
 
 echo.
 echo [OK] Build completed: dist\ReelsClipboardHelper.exe

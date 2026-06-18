@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.5.1-security
+
+- Убран небезопасный дефолтный token `change-this-token`; helper генерирует случайный 64-символьный token при первом запуске.
+- CORS больше не использует `Access-Control-Allow-Origin: *`; ответы разрешаются только extension-origin.
+- Token требуется для `/health`, `/clip`, `/clear-temp` и `/clear-clipboard`.
+- Ограничены helper URL и `host_permissions` расширения до `http://127.0.0.1:37845/*`.
+- Добавлена проверка `pageUrl`, `mediaUrl`, доверенных CDN-доменов, Content-Type, redirect и лимита скачивания 200 МБ.
+- Временная очистка теперь учитывает не только `.mp4`, но и изображения.
+
 ## v1.5
 
 - Добавлена зелёная галочка поверх активного медиа после успешного скачивания.

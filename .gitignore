@@ -35,10 +35,9 @@ server_cpp/dist/settings.ini
 *.tmp
 *.temp
 *.mp4
-*.jpg
-*.jpeg
-*.png
-*.webp
+*.mov
+*.avi
+*.mkv
 
 # Windows / Explorer
 Thumbs.db

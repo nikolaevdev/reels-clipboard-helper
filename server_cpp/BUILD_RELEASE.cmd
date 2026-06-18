@@ -18,7 +18,7 @@ mkdir release\server
 mkdir release\frontend
 
 copy /Y dist\ReelsClipboardHelper.exe release\server\ReelsClipboardHelper.exe >nul
-copy /Y dist\settings.ini release\server\settings.ini >nul
+copy /Y settings.example.ini release\server\settings.ini >nul
 copy /Y START.cmd release\server\START.cmd >nul
 xcopy /E /I /Y ..\frontend release\frontend >nul
 copy /Y README.md release\README.md >nul

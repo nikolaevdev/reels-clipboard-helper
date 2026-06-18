@@ -28,7 +28,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path release\server | Out-Null
           New-Item -ItemType Directory -Force -Path release\frontend | Out-Null
           Copy-Item server_cpp\dist\ReelsClipboardHelper.exe release\server\ReelsClipboardHelper.exe -Force
-          Copy-Item server_cpp\dist\settings.ini release\server\settings.ini -Force
+          Copy-Item server_cpp\settings.example.ini release\server\settings.ini -Force
           Copy-Item server_cpp\START.cmd release\server\START.cmd -Force
           Copy-Item README.md release\README.md -Force
           Copy-Item frontend\* release\frontend -Recurse -Force

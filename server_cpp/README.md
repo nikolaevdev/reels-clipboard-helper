@@ -70,12 +70,14 @@ dist\settings.ini
 [server]
 host=127.0.0.1
 port=37845
-token=change-this-token
+token=
 
 [cleanup]
-temp_max_age_hours=24
 clipboard_auto_clear_minutes=10
+temp_file_max_age_hours=24
 ```
+
+При первом запуске пустой, короткий или старый `change-this-token` автоматически заменяется на случайный 64-символьный token. Скопируйте его из `settings.ini` в popup расширения.
 
 Буфер обмена очищается только если там всё ещё находится файл, созданный helper'ом.
 
@@ -87,3 +89,9 @@ clipboard_auto_clear_minutes=10
 
 ### v1.4
 Endpoint `/clip` принимает `mediaUrl` и `mediaType` (`video`, `image`). Старое поле `videoUrl` сохранено для совместимости.
+
+### v1.5.1-security
+
+- Helper требует token для всех endpoint, кроме `OPTIONS`.
+- Удалён wildcard CORS `Access-Control-Allow-Origin: *`.
+- Добавлена проверка CDN-домена, Content-Type, redirect и лимит скачивания 200 МБ.

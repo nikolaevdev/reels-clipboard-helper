@@ -21,6 +21,7 @@
 #include <shlwapi.h>
 #include <winhttp.h>
 #include <wininet.h>
+#include <wincrypt.h>
 #include <commctrl.h>
 
 #include <algorithm>
@@ -29,6 +30,7 @@
 #include <cstdint>
 #include <cctype>
 #include <cstring>
+#include <cwchar>
 #include <cwctype>
 #include <cstdlib>
 #include <stdexcept>
@@ -53,6 +55,9 @@ static constexpr wchar_t APP_NAME[] = L"Instagram Media Clipboard Helper C++";
 static constexpr wchar_t RUN_KEY_NAME[] = L"ReelsClipboardHelperCpp";
 static constexpr UINT WM_TRAYICON = WM_APP + 1;
 static constexpr UINT TRAY_UID = 1001;
+static constexpr wchar_t LEGACY_INSECURE_TOKEN[] = L"change-this-token";
+static constexpr uint64_t MAX_DOWNLOAD_BYTES = 200ULL * 1024ULL * 1024ULL;
+static constexpr uint64_t MAX_HTTP_BODY_BYTES = 64ULL * 1024ULL;
 
 static constexpr int IDM_OPEN_TEMP = 4001;
 static constexpr int IDM_CLEAR_TEMP = 4002;
@@ -62,7 +67,7 @@ static constexpr int IDM_EXIT = 4005;
 
 struct AppSettings {
     int port = 37845;
-    std::wstring token = L"change-this-token";
+    std::wstring token;
     int clipboardAutoClearMinutes = 10;
     int tempFileMaxAgeHours = 24;
 };
@@ -139,25 +144,70 @@ int ReadIniInt(const wchar_t* section, const wchar_t* key, int defaultValue) {
     return GetPrivateProfileIntW(section, key, defaultValue, GetSettingsPath().c_str());
 }
 
+std::wstring TrimWide(std::wstring value) {
+    while (!value.empty() && std::iswspace(value.front())) value.erase(value.begin());
+    while (!value.empty() && std::iswspace(value.back())) value.pop_back();
+    return value;
+}
+
+std::wstring GenerateSecureToken() {
+    BYTE bytes[32]{};
+    HCRYPTPROV provider = 0;
+
+    if (!CryptAcquireContextW(&provider, nullptr, nullptr, PROV_RSA_FULL, CRYPT_VERIFYCONTEXT | CRYPT_SILENT)) {
+        throw std::runtime_error("Не удалось создать криптографический контекст для token.");
+    }
+
+    BOOL ok = CryptGenRandom(provider, sizeof(bytes), bytes);
+    CryptReleaseContext(provider, 0);
+
+    if (!ok) {
+        throw std::runtime_error("Не удалось сгенерировать безопасный token.");
+    }
+
+    static const wchar_t hex[] = L"0123456789abcdef";
+    std::wstring token;
+    token.reserve(sizeof(bytes) * 2);
+
+    for (BYTE b : bytes) {
+        token.push_back(hex[(b >> 4) & 0x0F]);
+        token.push_back(hex[b & 0x0F]);
+    }
+
+    return token;
+}
+
+bool IsWeakOrLegacyToken(const std::wstring& token) {
+    std::wstring trimmed = TrimWide(token);
+    return trimmed.empty() || trimmed == LEGACY_INSECURE_TOKEN || trimmed.size() < 32;
+}
+
 void WriteDefaultSettingsIfNeeded() {
     std::wstring path = GetSettingsPath();
     if (PathFileExistsW(path.c_str())) return;
 
     WritePrivateProfileStringW(L"server", L"port", L"37845", path.c_str());
-    WritePrivateProfileStringW(L"server", L"token", L"change-this-token", path.c_str());
+    WritePrivateProfileStringW(L"server", L"token", GenerateSecureToken().c_str(), path.c_str());
     WritePrivateProfileStringW(L"cleanup", L"clipboard_auto_clear_minutes", L"10", path.c_str());
     WritePrivateProfileStringW(L"cleanup", L"temp_file_max_age_hours", L"24", path.c_str());
 }
 
 void LoadSettings() {
     WriteDefaultSettingsIfNeeded();
+    std::wstring settingsPath = GetSettingsPath();
+
     g_settings.port = ReadIniInt(L"server", L"port", 37845);
-    g_settings.token = ReadIniString(L"server", L"token", L"change-this-token");
+    g_settings.token = TrimWide(ReadIniString(L"server", L"token", L""));
     g_settings.clipboardAutoClearMinutes = ReadIniInt(L"cleanup", L"clipboard_auto_clear_minutes", 10);
     g_settings.tempFileMaxAgeHours = ReadIniInt(L"cleanup", L"temp_file_max_age_hours", 24);
 
     if (g_settings.port < 1024 || g_settings.port > 65535) g_settings.port = 37845;
-    if (g_settings.token.empty()) g_settings.token = L"change-this-token";
+
+    if (IsWeakOrLegacyToken(g_settings.token)) {
+        g_settings.token = GenerateSecureToken();
+        WritePrivateProfileStringW(L"server", L"token", g_settings.token.c_str(), settingsPath.c_str());
+    }
+
     if (g_settings.clipboardAutoClearMinutes < 0) g_settings.clipboardAutoClearMinutes = 0;
     if (g_settings.tempFileMaxAgeHours < 1) g_settings.tempFileMaxAgeHours = 24;
 }
@@ -362,7 +412,7 @@ bool ClearClipboardIfOwnFile() {
 
 void DeleteOldTempFiles() {
     std::wstring tempDir = GetTempDir();
-    std::wstring mask = tempDir + L"\\*.mp4";
+    std::wstring mask = tempDir + L"\\*.*";
     std::wstring skip = GetLastClipboardFileCopy();
     bool skipIsActive = ClipboardContainsOwnFile();
 
@@ -399,7 +449,7 @@ void DeleteOldTempFiles() {
 
 uint64_t ClearTempFilesManual() {
     std::wstring tempDir = GetTempDir();
-    std::wstring mask = tempDir + L"\\*.mp4";
+    std::wstring mask = tempDir + L"\\*.*";
     std::wstring skip = GetLastClipboardFileCopy();
     bool skipIsActive = ClipboardContainsOwnFile();
     uint64_t deleted = 0;
@@ -594,8 +644,73 @@ std::string GetInternetLastErrorTextA() {
     return GetWindowsErrorTextA(lastError);
 }
 
+std::wstring ToLowerWide(std::wstring value) {
+    std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) { return (wchar_t)std::towlower(c); });
+    return value;
+}
+
+bool HasHostSuffix(const std::wstring& host, const std::wstring& suffix) {
+    if (host == suffix) return true;
+    if (host.size() <= suffix.size()) return false;
+    size_t pos = host.size() - suffix.size();
+    return host[pos - 1] == L'.' && host.compare(pos, suffix.size(), suffix) == 0;
+}
+
+bool CrackUrlParts(const std::wstring& url, URL_COMPONENTS& components) {
+    ZeroMemory(&components, sizeof(components));
+    components.dwStructSize = sizeof(components);
+    components.dwSchemeLength = (DWORD)-1;
+    components.dwHostNameLength = (DWORD)-1;
+    components.dwUrlPathLength = (DWORD)-1;
+    components.dwExtraInfoLength = (DWORD)-1;
+    return WinHttpCrackUrl(url.c_str(), 0, 0, &components) == TRUE;
+}
+
+std::wstring HostFromComponents(const URL_COMPONENTS& components) {
+    if (!components.lpszHostName || components.dwHostNameLength == 0) return L"";
+    return ToLowerWide(std::wstring(components.lpszHostName, components.dwHostNameLength));
+}
+
+bool IsTrustedMediaHost(const std::wstring& host) {
+    return HasHostSuffix(host, L"cdninstagram.com") ||
+           HasHostSuffix(host, L"fbcdn.net") ||
+           HasHostSuffix(host, L"instagram.com");
+}
+
+bool IsTrustedInstagramPageUrl(const std::wstring& pageUrl) {
+    URL_COMPONENTS components{};
+    if (!CrackUrlParts(pageUrl, components)) return false;
+    if (components.nScheme != INTERNET_SCHEME_HTTPS) return false;
+    return HostFromComponents(components) == L"www.instagram.com";
+}
+
+bool IsAllowedContentType(const std::wstring& contentType, const std::wstring& mediaType) {
+    std::wstring lower = ToLowerWide(contentType);
+    size_t semi = lower.find(L';');
+    if (semi != std::wstring::npos) lower = lower.substr(0, semi);
+    lower = TrimWide(lower);
+
+    const bool image = lower == L"image/jpeg" || lower == L"image/jpg" || lower == L"image/png" || lower == L"image/webp" || lower == L"image/gif";
+    const bool video = lower == L"video/mp4" || lower.rfind(L"video/", 0) == 0;
+
+    if (mediaType == L"image") return image;
+    if (mediaType == L"video") return video;
+    return image || video;
+}
+
+uint64_t QueryContentLength(HINTERNET hUrl) {
+    wchar_t buffer[64]{};
+    DWORD size = sizeof(buffer);
+
+    if (!HttpQueryInfoW(hUrl, HTTP_QUERY_CONTENT_LENGTH, buffer, &size, nullptr)) {
+        return 0;
+    }
+
+    return wcstoull(buffer, nullptr, 10);
+}
+
 std::wstring BuildInstagramReferer(const std::wstring& pageUrl) {
-    if (pageUrl.rfind(L"https://www.instagram.com/", 0) == 0) {
+    if (IsTrustedInstagramPageUrl(pageUrl)) {
         return pageUrl;
     }
     return L"https://www.instagram.com/";
@@ -603,18 +718,17 @@ std::wstring BuildInstagramReferer(const std::wstring& pageUrl) {
 
 std::wstring DownloadMedia(const std::wstring& mediaUrl, const std::wstring& pageUrl, const std::wstring& mediaType) {
     URL_COMPONENTS components{};
-    components.dwStructSize = sizeof(components);
-    components.dwSchemeLength = (DWORD)-1;
-    components.dwHostNameLength = (DWORD)-1;
-    components.dwUrlPathLength = (DWORD)-1;
-    components.dwExtraInfoLength = (DWORD)-1;
 
-    if (!WinHttpCrackUrl(mediaUrl.c_str(), 0, 0, &components)) {
+    if (!CrackUrlParts(mediaUrl, components)) {
         throw std::runtime_error("Некорректная ссылка на фото или видео.");
     }
 
     if (components.nScheme != INTERNET_SCHEME_HTTPS) {
         throw std::runtime_error("Поддерживаются только HTTPS-ссылки.");
+    }
+
+    if (!IsTrustedMediaHost(HostFromComponents(components))) {
+        throw std::runtime_error("Недоверенный CDN-хост. Разрешены только домены Instagram/CDN.");
     }
 
     // Важно: WinINet использует пользовательские интернет-настройки Windows
@@ -646,7 +760,7 @@ std::wstring DownloadMedia(const std::wstring& mediaUrl, const std::wstring& pag
     std::wstring headers =
         L"Referer: " + referer + L"\r\n"
         L"Origin: https://www.instagram.com\r\n"
-        L"Accept: video/mp4,video/*,image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8\r\n"
+        L"Accept: video/mp4,video/*,image/avif,image/webp,image/apng,image/*,*/*;q=0.8\r\n"
         L"Accept-Language: ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7\r\n"
         L"Cache-Control: no-cache\r\n"
         L"Pragma: no-cache\r\n";
@@ -656,6 +770,7 @@ std::wstring DownloadMedia(const std::wstring& mediaUrl, const std::wstring& pag
         INTERNET_FLAG_NO_CACHE_WRITE |
         INTERNET_FLAG_KEEP_CONNECTION |
         INTERNET_FLAG_SECURE |
+        INTERNET_FLAG_NO_AUTO_REDIRECT |
         INTERNET_FLAG_NO_UI;
 
     HINTERNET hUrl = InternetOpenUrlW(
@@ -683,6 +798,12 @@ std::wstring DownloadMedia(const std::wstring& mediaUrl, const std::wstring& pag
         nullptr
     );
 
+    if (statusCode >= 300 && statusCode < 400) {
+        InternetCloseHandle(hUrl);
+        InternetCloseHandle(hInternet);
+        throw std::runtime_error("CDN вернул redirect. Автоматические redirect запрещены для защиты локального helper'а.");
+    }
+
     if (statusCode >= 400) {
         InternetCloseHandle(hUrl);
         InternetCloseHandle(hInternet);
@@ -696,6 +817,19 @@ std::wstring DownloadMedia(const std::wstring& mediaUrl, const std::wstring& pag
     std::wstring contentType;
     if (HttpQueryInfoW(hUrl, HTTP_QUERY_CONTENT_TYPE, contentTypeBuffer, &contentTypeSize, nullptr)) {
         contentType = contentTypeBuffer;
+    }
+
+    if (!IsAllowedContentType(contentType, mediaType)) {
+        InternetCloseHandle(hUrl);
+        InternetCloseHandle(hInternet);
+        throw std::runtime_error("CDN вернул неподдерживаемый Content-Type. Разрешены только изображения и видео.");
+    }
+
+    uint64_t contentLength = QueryContentLength(hUrl);
+    if (contentLength > MAX_DOWNLOAD_BYTES) {
+        InternetCloseHandle(hUrl);
+        InternetCloseHandle(hInternet);
+        throw std::runtime_error("Файл слишком большой. Лимит helper'а — 200 МБ.");
     }
 
     std::wstring extension = ExtensionFromContentType(contentType, mediaType);
@@ -735,6 +869,13 @@ std::wstring DownloadMedia(const std::wstring& mediaUrl, const std::wstring& pag
         }
 
         totalWritten += written;
+        if (totalWritten > MAX_DOWNLOAD_BYTES) {
+            CloseHandle(hFile);
+            DeleteFileW(outputPath.c_str());
+            InternetCloseHandle(hUrl);
+            InternetCloseHandle(hInternet);
+            throw std::runtime_error("Файл слишком большой. Лимит helper'а — 200 МБ.");
+        }
     }
 
     CloseHandle(hFile);
@@ -830,6 +971,48 @@ HttpRequest ParseHttpRequest(const std::string& raw) {
     return request;
 }
 
+std::string GetHeader(const HttpRequest& request, const std::string& key) {
+    auto it = request.headers.find(ToLowerAscii(key));
+    return it == request.headers.end() ? "" : it->second;
+}
+
+bool HasControlChars(const std::string& value) {
+    for (unsigned char c : value) {
+        if (c < 0x20 || c == 0x7F) return true;
+    }
+    return false;
+}
+
+bool IsAllowedCorsOrigin(const std::string& origin) {
+    if (origin.empty() || HasControlChars(origin)) return false;
+    return origin.rfind("chrome-extension://", 0) == 0 || origin.rfind("moz-extension://", 0) == 0;
+}
+
+bool ConstantTimeEquals(const std::string& a, const std::string& b) {
+    size_t maxLen = std::max(a.size(), b.size());
+    unsigned char diff = (unsigned char)(a.size() ^ b.size());
+
+    for (size_t i = 0; i < maxLen; ++i) {
+        unsigned char ca = i < a.size() ? (unsigned char)a[i] : 0;
+        unsigned char cb = i < b.size() ? (unsigned char)b[i] : 0;
+        diff |= ca ^ cb;
+    }
+
+    return diff == 0;
+}
+
+bool HasValidToken(const HttpRequest& request) {
+    std::string token = GetHeader(request, "x-reels-token");
+    if (token.empty() || HasControlChars(token)) return false;
+    return ConstantTimeEquals(token, WideToUtf8(g_settings.token));
+}
+
+std::string HttpResponse(const HttpRequest& request, int status, const std::string& body, const std::string& statusText);
+
+std::string TokenErrorResponse(const HttpRequest& request) {
+    return HttpResponse(request, 403, "{\"ok\":false,\"error\":\"Неверный token helper'а. Проверьте settings.ini и настройки расширения.\"}", "Forbidden");
+}
+
 bool RecvAllHttp(SOCKET client, std::string& raw) {
     char buffer[8192];
     raw.clear();
@@ -838,38 +1021,47 @@ bool RecvAllHttp(SOCKET client, std::string& raw) {
         int received = recv(client, buffer, sizeof(buffer), 0);
         if (received <= 0) return false;
         raw.append(buffer, received);
-        if (raw.size() > 1024 * 1024) return false;
+        if (raw.size() > MAX_HTTP_BODY_BYTES) return false;
     }
 
     HttpRequest temp = ParseHttpRequest(raw);
-    int contentLength = 0;
+    uint64_t contentLength = 0;
     auto it = temp.headers.find("content-length");
     if (it != temp.headers.end()) {
-        contentLength = std::max(0, atoi(it->second.c_str()));
+        contentLength = strtoull(it->second.c_str(), nullptr, 10);
     }
+
+    if (contentLength > MAX_HTTP_BODY_BYTES) return false;
 
     size_t headerEnd = raw.find("\r\n\r\n");
     size_t bodyHave = raw.size() - (headerEnd + 4);
 
-    while (bodyHave < (size_t)contentLength) {
+    while (bodyHave < contentLength) {
         int received = recv(client, buffer, sizeof(buffer), 0);
         if (received <= 0) return false;
         raw.append(buffer, received);
         bodyHave += received;
-        if (raw.size() > 4 * 1024 * 1024) return false;
+        if (raw.size() > MAX_HTTP_BODY_BYTES * 2) return false;
     }
 
     return true;
 }
 
-std::string HttpResponse(int status, const std::string& body, const std::string& statusText = "OK") {
+std::string HttpResponse(const HttpRequest& request, int status, const std::string& body, const std::string& statusText = "OK") {
     std::ostringstream out;
     out << "HTTP/1.1 " << status << " " << statusText << "\r\n";
     out << "Content-Type: application/json; charset=utf-8\r\n";
     out << "Content-Length: " << body.size() << "\r\n";
-    out << "Access-Control-Allow-Origin: *\r\n";
-    out << "Access-Control-Allow-Headers: Content-Type, X-Reels-Token\r\n";
-    out << "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+    out << "Vary: Origin\r\n";
+
+    std::string origin = GetHeader(request, "origin");
+    if (IsAllowedCorsOrigin(origin)) {
+        out << "Access-Control-Allow-Origin: " << origin << "\r\n";
+        out << "Access-Control-Allow-Headers: Content-Type, X-Reels-Token\r\n";
+        out << "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+        out << "Access-Control-Max-Age: 600\r\n";
+    }
+
     out << "Connection: close\r\n";
     out << "\r\n";
     out << body;
@@ -880,7 +1072,7 @@ std::string MakeHealthJson() {
     TempStats stats = GetTempStats();
     std::ostringstream json;
     json << "{\"ok\":true";
-    json << ",\"version\":\"cpp-1.4.0\"";
+    json << ",\"version\":\"cpp-1.5.1\"";
     json << ",\"tempFiles\":" << stats.files;
     json << ",\"tempBytes\":" << stats.bytes;
     json << ",\"clipboardHasOwnFile\":" << (ClipboardContainsOwnFile() ? "true" : "false");
@@ -890,12 +1082,8 @@ std::string MakeHealthJson() {
 }
 
 std::string HandleClipRequest(const HttpRequest& request) {
-    std::string token = "";
-    auto tokenIt = request.headers.find("x-reels-token");
-    if (tokenIt != request.headers.end()) token = tokenIt->second;
-
-    if (Utf8ToWide(token) != g_settings.token) {
-        return HttpResponse(403, "{\"ok\":false,\"error\":\"Неверный токен helper'а. Проверьте settings.ini и настройки расширения.\"}", "Forbidden");
+    if (!HasValidToken(request)) {
+        return TokenErrorResponse(request);
     }
 
     std::string mediaUrlUtf8 = ExtractJsonString(request.body, "mediaUrl");
@@ -911,7 +1099,11 @@ std::string HandleClipRequest(const HttpRequest& request) {
     }
 
     if (mediaUrlUtf8.empty()) {
-        return HttpResponse(400, "{\"ok\":false,\"error\":\"mediaUrl отсутствует.\"}", "Bad Request");
+        return HttpResponse(request, 400, "{\"ok\":false,\"error\":\"mediaUrl отсутствует.\"}", "Bad Request");
+    }
+
+    if (!IsTrustedInstagramPageUrl(Utf8ToWide(pageUrlUtf8))) {
+        return HttpResponse(request, 400, "{\"ok\":false,\"error\":\"pageUrl должен быть страницей https://www.instagram.com/.\"}", "Bad Request");
     }
 
     if (mediaTypeUtf8 != "image" && mediaTypeUtf8 != "video") {
@@ -923,7 +1115,7 @@ std::string HandleClipRequest(const HttpRequest& request) {
         std::wstring filePath = DownloadMedia(Utf8ToWide(mediaUrlUtf8), Utf8ToWide(pageUrlUtf8), Utf8ToWide(mediaTypeUtf8));
 
         if (!SetFileToClipboard(filePath)) {
-            return HttpResponse(500, "{\"ok\":false,\"error\":\"Не удалось записать файл в буфер обмена Windows.\"}", "Internal Server Error");
+            return HttpResponse(request, 500, "{\"ok\":false,\"error\":\"Не удалось записать файл в буфер обмена Windows.\"}", "Internal Server Error");
         }
 
         ScheduleClipboardAutoClear(filePath);
@@ -935,21 +1127,27 @@ std::string HandleClipRequest(const HttpRequest& request) {
         json << ",\"filePath\":\"" << JsonEscapeUtf8(WideToUtf8(filePath)) << "\"";
         json << "}";
 
-        return HttpResponse(200, json.str());
+        return HttpResponse(request, 200, json.str());
     } catch (const std::exception& e) {
         std::ostringstream json;
         json << "{\"ok\":false,\"error\":\"" << JsonEscapeUtf8(e.what()) << "\"}";
-        return HttpResponse(500, json.str(), "Internal Server Error");
+        return HttpResponse(request, 500, json.str(), "Internal Server Error");
     }
 }
 
 std::string HandleRequest(const HttpRequest& request) {
     if (request.method == "OPTIONS") {
-        return HttpResponse(200, "{\"ok\":true}");
+        if (!IsAllowedCorsOrigin(GetHeader(request, "origin"))) {
+            return HttpResponse(request, 403, "{\"ok\":false,\"error\":\"CORS origin запрещён.\"}", "Forbidden");
+        }
+        return HttpResponse(request, 200, "{\"ok\":true}");
     }
 
     if (request.method == "GET" && request.path == "/health") {
-        return HttpResponse(200, MakeHealthJson());
+        if (!HasValidToken(request)) {
+            return TokenErrorResponse(request);
+        }
+        return HttpResponse(request, 200, MakeHealthJson());
     }
 
     if (request.method == "POST" && request.path == "/clip") {
@@ -957,23 +1155,33 @@ std::string HandleRequest(const HttpRequest& request) {
     }
 
     if (request.method == "POST" && request.path == "/clear-temp") {
+        if (!HasValidToken(request)) {
+            return TokenErrorResponse(request);
+        }
         uint64_t deleted = ClearTempFilesManual();
         std::ostringstream json;
         json << "{\"ok\":true,\"deleted\":" << deleted << "}";
-        return HttpResponse(200, json.str());
+        return HttpResponse(request, 200, json.str());
     }
 
     if (request.method == "POST" && request.path == "/clear-clipboard") {
+        if (!HasValidToken(request)) {
+            return TokenErrorResponse(request);
+        }
         bool cleared = ClearClipboardIfOwnFile();
         std::ostringstream json;
         json << "{\"ok\":true,\"cleared\":" << (cleared ? "true" : "false") << "}";
-        return HttpResponse(200, json.str());
+        return HttpResponse(request, 200, json.str());
     }
 
-    return HttpResponse(404, "{\"ok\":false,\"error\":\"Endpoint не найден.\"}", "Not Found");
+    return HttpResponse(request, 404, "{\"ok\":false,\"error\":\"Endpoint не найден.\"}", "Not Found");
 }
 
 void HandleClient(SOCKET client) {
+    DWORD timeoutMs = 8000;
+    setsockopt(client, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
+    setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, (const char*)&timeoutMs, sizeof(timeoutMs));
+
     std::string raw;
     if (RecvAllHttp(client, raw)) {
         HttpRequest request = ParseHttpRequest(raw);
@@ -1143,7 +1351,15 @@ LRESULT CALLBACK WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
 
 int APIENTRY wWinMain(HINSTANCE hInstance, HINSTANCE, LPWSTR, int) {
     g_hInstance = hInstance;
-    LoadSettings();
+
+    try {
+        LoadSettings();
+    } catch (const std::exception& e) {
+        std::wstring message = Utf8ToWide(e.what());
+        MessageBoxW(nullptr, message.c_str(), APP_NAME, MB_ICONERROR);
+        return 1;
+    }
+
     CreateDirectoryW(GetTempDir().c_str(), nullptr);
     DeleteOldTempFiles();
 

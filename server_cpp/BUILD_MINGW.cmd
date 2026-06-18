@@ -28,7 +28,7 @@ g++ -std=c++17 -O2 -mwindows -DUNICODE -D_UNICODE -DWIN32_LEAN_AND_MEAN -DNOMINM
   -lws2_32 -lwinhttp -lwininet -lshell32 -luser32 -ladvapi32 -lshlwapi -lcomctl32
 if errorlevel 1 goto fail
 
-copy /Y settings.example.ini dist\settings.ini >nul
+if not exist dist\settings.ini copy /Y settings.example.ini dist\settings.ini >nul
 
 echo.
 echo [OK] Build completed: dist\ReelsClipboardHelper.exe

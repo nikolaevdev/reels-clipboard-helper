@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Instagram Media Clipboard",
-  "version": "1.4.0",
+  "version": "1.5.1",
   "description": "Кнопка на страницах Instagram: скачивает видимое фото или видео и кладёт файл в буфер обмена Windows через локальный C++ helper.",
   "icons": {
     "16": "icons/icon16.png",
@@ -26,8 +26,7 @@
   ],
   "host_permissions": [
     "https://www.instagram.com/*",
-    "http://127.0.0.1/*",
-    "http://localhost/*"
+    "http://127.0.0.1:37845/*"
   ],
   "content_scripts": [
     {
@@ -42,5 +41,8 @@
   ],
   "background": {
     "service_worker": "background.js"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';"
   }
 }

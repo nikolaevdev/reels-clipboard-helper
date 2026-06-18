@@ -1,7 +1,10 @@
 const DEFAULT_SETTINGS = {
   helperUrl: "http://127.0.0.1:37845",
-  token: "change-this-token"
+  token: ""
 };
+
+const LEGACY_INSECURE_TOKEN = "change-this-token";
+const ALLOWED_HELPER_ORIGIN = "http://127.0.0.1:37845";
 
 const MESSAGE_HEALTH = "REELS_CLIPBOARD_HEALTH";
 const MESSAGE_TRIGGER_COPY = "REELS_CLIPBOARD_TRIGGER_COPY";
@@ -31,7 +34,35 @@ function setHelperStatus(mode, text, details = "") {
 }
 
 function normalizeHelperUrl(value) {
-  return (value || DEFAULT_SETTINGS.helperUrl).trim().replace(/\/+$/, "");
+  const raw = (value || DEFAULT_SETTINGS.helperUrl).trim().replace(/\/+$/, "");
+
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    throw new Error("Некорректный helper URL. Используйте http://127.0.0.1:37845");
+  }
+
+  if (parsed.protocol !== "http:" || parsed.hostname !== "127.0.0.1" || parsed.port !== "37845") {
+    throw new Error("Разрешён только локальный helper: http://127.0.0.1:37845");
+  }
+
+  return ALLOWED_HELPER_ORIGIN;
+}
+
+function normalizeToken(value) {
+  const token = (value || "").trim();
+  return token === LEGACY_INSECURE_TOKEN ? "" : token;
+}
+
+function assertTokenIsUsable(token) {
+  if (!token) {
+    throw new Error("Укажите token из server_cpp/settings.ini. Старый token change-this-token больше не используется.");
+  }
+
+  if (token.length < 32 || /[\r\n]/.test(token)) {
+    throw new Error("Token должен быть не короче 32 символов и не должен содержать переносы строк.");
+  }
 }
 
 function formatBytes(bytes) {
@@ -44,22 +75,31 @@ async function loadSettings() {
   const stored = await chrome.storage.local.get(DEFAULT_SETTINGS);
   currentSettings = {
     helperUrl: normalizeHelperUrl(stored.helperUrl),
-    token: stored.token || DEFAULT_SETTINGS.token
+    token: normalizeToken(stored.token)
   };
+
+  if (stored.token === LEGACY_INSECURE_TOKEN) {
+    await chrome.storage.local.set({ token: "" });
+  }
 
   helperUrlInput.value = currentSettings.helperUrl;
   tokenInput.value = currentSettings.token;
 }
 
 async function saveSettings() {
-  currentSettings = {
-    helperUrl: normalizeHelperUrl(helperUrlInput.value),
-    token: tokenInput.value.trim() || DEFAULT_SETTINGS.token
-  };
+  try {
+    currentSettings = {
+      helperUrl: normalizeHelperUrl(helperUrlInput.value),
+      token: normalizeToken(tokenInput.value)
+    };
 
-  await chrome.storage.local.set(currentSettings);
-  setMessage("Настройки подключения сохранены.");
-  await checkHelper();
+    assertTokenIsUsable(currentSettings.token);
+    await chrome.storage.local.set(currentSettings);
+    setMessage("Настройки подключения сохранены.");
+    await checkHelper();
+  } catch (error) {
+    setMessage(error?.message || "Не удалось сохранить настройки.");
+  }
 }
 
 async function checkHelper() {
@@ -74,7 +114,7 @@ async function checkHelper() {
     setHelperStatus("good", "Helper работает", details);
     return true;
   } catch (error) {
-    setHelperStatus("bad", "Helper не найден", "Запустите Instagram Media Clipboard Helper на компьютере.");
+    setHelperStatus("bad", "Helper не найден", error?.message || "Запустите Instagram Media Clipboard Helper на компьютере.");
     return false;
   }
 }
@@ -85,7 +125,12 @@ async function getActiveTab() {
 }
 
 function isInstagramTab(tab) {
-  return tab?.url?.startsWith("https://www.instagram.com/");
+  try {
+    const parsed = new URL(tab?.url || "");
+    return parsed.protocol === "https:" && parsed.hostname === "www.instagram.com";
+  } catch {
+    return false;
+  }
 }
 
 async function injectContentIfNeeded(tabId) {
@@ -112,7 +157,7 @@ async function triggerCopyOnPage() {
     const helperOk = await checkHelper();
 
     if (!helperOk) {
-      throw new Error("Helper не запущен. Откройте серверное приложение и повторите попытку.");
+      throw new Error("Helper не запущен или token не совпадает. Проверьте server_cpp/settings.ini и настройки расширения.");
     }
 
     await injectContentIfNeeded(tab.id);

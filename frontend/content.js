@@ -14,6 +14,11 @@
   const BUTTON_ID = "reels-clipboard-inline-button";
   const TOAST_ID = "reels-clipboard-toast";
   const SUCCESS_ID = "reels-clipboard-success-check";
+  const TRUSTED_MEDIA_HOST_SUFFIXES = [
+    "cdninstagram.com",
+    "fbcdn.net",
+    "instagram.com"
+  ];
 
   let currentMedia = null;
   let isBusy = false;
@@ -272,6 +277,37 @@
     return new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  function isTrustedMediaUrl(value) {
+    let parsed;
+    try {
+      parsed = new URL(value, window.location.href);
+    } catch {
+      return false;
+    }
+
+    if (parsed.protocol !== "https:") {
+      return false;
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    return TRUSTED_MEDIA_HOST_SUFFIXES.some((suffix) => host === suffix || host.endsWith(`.${suffix}`));
+  }
+
+  function normalizeMediaUrl(value) {
+    if (!value || value.startsWith("blob:") || value.startsWith("data:")) {
+      return null;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(value, window.location.href);
+    } catch {
+      return null;
+    }
+
+    return isTrustedMediaUrl(parsed.href) ? parsed.href : null;
+  }
+
   function getElementUrl(element, type) {
     if (!element) return null;
 
@@ -282,8 +318,7 @@
         element.querySelector("source")?.src ||
         null;
 
-      if (!src || src.startsWith("blob:") || src.startsWith("data:")) return null;
-      return src;
+      return normalizeMediaUrl(src);
     }
 
     if (type === "image") {
@@ -293,8 +328,7 @@
         pickLargestFromSrcset(element.getAttribute("srcset")) ||
         null;
 
-      if (!src || src.startsWith("blob:") || src.startsWith("data:")) return null;
-      return src;
+      return normalizeMediaUrl(src);
     }
 
     return null;
