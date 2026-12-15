@@ -1,0 +1,15 @@
+[package]
+name = "reels-clipboard"
+version = "3.0.0"
+edition = "2021"
+license = "MIT"
+
+[dependencies]
+base64 = "0.22"
+url = "2.5"
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = true
+strip = true
+codegen-units = 1

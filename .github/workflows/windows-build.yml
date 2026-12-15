@@ -1,0 +1,77 @@
+name: Windows build
+on:
+  push:
+    branches: ['main', 'master']
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Test JavaScript
+        run: node --test tests/userscript.test.cjs
+      - name: Install Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Test Rust including Windows code
+        run: cargo +stable test --manifest-path host/Cargo.toml
+      - name: Build Windows x64 helper
+        run: cargo +stable build --release --manifest-path host/Cargo.toml
+      - name: Prepare distribution files and GitHub update URL
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item host/target/release/reels-clipboard.exe dist/reels-clipboard.exe
+          $script = Get-Content userscript/reels-clipboard.user.js -Raw -Encoding utf8
+          $version = [regex]::Match($script, '(?m)^// @version\s+([^\s]+)').Groups[1].Value
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag and userscript version differ' }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/latest/download/reels-clipboard.user.js"
+            $script = $script.Replace('// ==/UserScript==', "// @updateURL    $url`n// @downloadURL  $url`n// ==/UserScript==")
+          }
+          Set-Content dist/reels-clipboard.user.js -Value $script -Encoding utf8NoBOM -NoNewline
+          Copy-Item host/Cargo.lock dist/Cargo.lock
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+          }
+          & $iscc installer/setup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+      - name: Generate checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem dist -File | Sort-Object Name | ForEach-Object {
+            "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $($_.Name)"
+          } | Set-Content dist/SHA256SUMS.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ReelsClipboard-windows-x64
+          path: dist/*
+          if-no-files-found: error
+  release:
+    if: github.ref_type == 'tag' && startsWith(github.ref_name, 'v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ReelsClipboard-windows-x64
+          path: dist
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
