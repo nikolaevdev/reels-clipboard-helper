@@ -25,3 +25,13 @@ test('protocol contains only URL-safe characters', () => {
   const uri=makeUri('image','https://a.fbcdn.net/фото.jpg?x=%22%26%3B');
   assert.match(uri,/^reelsclipboard:\/\/copy\/v1\/image\/[A-Za-z0-9_-]+$/);
 });
+const {candidate,compare,position,pickLargestFromSrcset}=require('../userscript/reels-clipboard.user.js');
+const style={display:'block',visibility:'visible',opacity:'1'};
+function media(tag='IMG',left=120,top=80,width=515,height=600,src='https://a.fbcdn.net/a.jpg',extra={}) {
+  return {tagName:tag,isConnected:true,currentSrc:src,getClientRects:()=>[1],getBoundingClientRect:()=>({left,top,width,height,right:left+width,bottom:top+height}),closest:()=>null,getAttribute:()=>null,querySelector:()=>null,...extra};
+}
+test('original overlay coordinates',()=>{const c=candidate(media(),1344,900,style);assert.ok(c);assert.deepEqual(position(c.r,1344,900),{left:489,top:90});});
+test('excludes avatars, offscreen and hidden media',()=>{assert.equal(candidate(media('IMG',0,0,80,80),1344,900,style),null);assert.equal(candidate(media('IMG',0,1000),1344,900,style),null);assert.equal(candidate(media(),1344,900,{...style,display:'none'}),null);});
+test('visible video can be detected without hit testing',()=>{assert.ok(candidate(media('VIDEO',120,80,150,300,'https://a.fbcdn.net/a.mp4'),1344,900,{...style,pointerEvents:'none'}));});
+test('blob video preferred over nearby image but cannot launch host',()=>{const a=candidate(media('VIDEO',120,80,515,600,'blob:https://www.instagram.com/a'),1344,900,style);const b=candidate(media(),1344,900,style);assert.equal([b,a].sort(compare)[0],a);assert.equal(makeUri(a.kind,a.url),null);});
+test('srcset fallback preserves allowlist',()=>{assert.equal(pickLargestFromSrcset('https://a.fbcdn.net/a.jpg 320w, https://a.fbcdn.net/b.jpg 640w, https://evil.test/c.jpg 1280w'),'https://a.fbcdn.net/b.jpg');});
